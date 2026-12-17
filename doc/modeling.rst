@@ -42,8 +42,23 @@ Each component of each block gets its own OpenMC material, so a later change to 
 (burnup, temperature) never touches another. ARMI nuclide names map to the nuclides of the data
 library: ``AM242M`` becomes ``Am242_m1``, and natural elements such as ``FE`` expand over the
 isotopes the library has. Lumped fission products and dummy nuclides have no continuous-energy
-data and are left out with a warning. Material temperatures are the component temperatures, and
-``openmcTemperatureMethod`` decides how OpenMC treats temperatures between the library's.
+data and are left out with a warning. ``openmcTemperatureMethod`` decides how OpenMC treats
+temperatures between the library's.
+
+Material temperatures are the component temperatures, unless the block carries a
+thermal-hydraulic state. That state is the framework parameters ``THeffectiveFuelTemp``,
+``THcoolantTempAvg`` and ``THcoolantDensity``, the same state a diffusion code's cross sections
+are interpolated on. It is set by a thermal-hydraulics solver, a reactivity coefficient moving
+one of them, or a uniform state set by hand. When a block carries one:
+
+* its fuel is at the effective fuel temperature;
+* every other component is at the coolant temperature, as lattice codes take the cladding and
+  structure;
+* the coolant's number densities are scaled to the block's coolant density.
+
+The geometry stays at the dimensions ARMI expanded it to. A Doppler coefficient is then Doppler
+broadening alone, and a deterministic and a Monte Carlo solution of one ARMI state solve the same
+problem.
 
 S(α,β) tables are added from what a material is made of: water (H with O), heavy water,
 graphite, beryllium, BeO and zirconium hydride. Homogenized LWR blocks therefore get water

@@ -39,6 +39,7 @@ from armi.reactor.components import DerivedShape, Sphere
 from armi_openmc import particles as particleFill
 from armi_openmc import shapes
 from armi_openmc.materials import MaterialFactory, mixNumberDensities
+from armi_openmc.state import componentState
 
 try:  # the ARMI fork with spherical (pebble) unit cells
     from armi.reactor.blocks import SphericalBlock
@@ -186,9 +187,10 @@ class BlockBuilder:
             mat = self.materials.forBlock(b)
             fissionableMat = self.materials.isFissionable(mat)
         else:
-            mat = self.materials.make(
-                f"{b.getName()}", b.getNumberDensities(), b.getAverageTempInC()
+            ndens, temp = mixNumberDensities(
+                [_withArea(componentState(b, c), c) for c in b if c.getArea() > 0.0]
             )
+            mat = self.materials.make(f"{b.getName()}", ndens, temp)
             fissionableMat = _isFissionable(mat)
         cell = openmc.Cell(name=f"{b.getName()}", fill=mat)
         universe = openmc.Universe(name=b.getName(), cells=[cell])
@@ -352,7 +354,7 @@ class BlockBuilder:
         return shells, pinsAt, background
 
     def _backgroundMaterial(self, b, background):
-        parts = [(c.getNumberDensities(), c.getArea(), c.temperatureInC) for c in background]
+        parts = [_withArea(componentState(b, c), c) for c in background]
         parts = [p for p in parts if p[1] > 0.0]
         if not parts:
             return None
@@ -390,9 +392,7 @@ class BlockBuilder:
         else:
             mat = self.materials.make(
                 f"{b.getName()} {c.name} homogenized",
-                *mixNumberDensities(
-                    [(x.getNumberDensities(), x.getArea(), x.temperatureInC) for x in [c, *layers]]
-                ),
+                *mixNumberDensities([_withArea(componentState(b, x), x) for x in [c, *layers]]),
             )
         cell = openmc.Cell(name=f"{b.getName()} {c.name}", fill=mat, region=region)
         if _isFissionable(mat):
@@ -400,9 +400,8 @@ class BlockBuilder:
         return cell
 
     def _material(self, b, c):
-        return self.materials.make(
-            f"{b.getName()} {c.name}", c.getNumberDensities(), c.temperatureInC, owner=c
-        )
+        densities, temperature = componentState(b, c)
+        return self.materials.make(f"{b.getName()} {c.name}", densities, temperature, owner=c)
 
     @staticmethod
     def _nest(layers, what):
@@ -536,6 +535,12 @@ def _setNested(nested, index, value):
     for i in index[:-1]:
         target = target[i]
     target[index[-1]] = value
+
+
+def _withArea(state, component):
+    """``(number densities, area, temperature)``, the form :py:func:`mixNumberDensities` takes."""
+    densities, temperature = state
+    return densities, component.getArea(), temperature
 
 
 def _hasActinides(component):
