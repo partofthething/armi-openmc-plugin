@@ -60,6 +60,24 @@ class CoreResults:
             )
         return power / (kappa * EV_TO_J)
 
+    def blockShares(self) -> dict:
+        """
+        Each block's share of the fission energy tallied in it, keyed by the block.
+
+        A block that stands for several in the model (an assembly copied into its symmetric
+        places, a partial block of a cut core) gets one copy's worth, so the shares add up over
+        the ARMI core the way its powers do.
+        """
+        kappa = self.totals.mean[:, 0, 1]
+        return {b: kappa[idx] * self._share(b) for idx, b in enumerate(self.coreModel.blockCells)}
+
+    def _share(self, b) -> float:
+        """The fraction of a block's tally that belongs to the ARMI block itself."""
+        share = 1.0 / self.coreModel.copies.get(b, 1)
+        if not self.coreModel.cut:
+            share /= b.getSymmetryFactor()
+        return share
+
     def apply(self, r, totalPower):
         """
         Set keff, block power, power density and flux on the reactor.
@@ -78,14 +96,11 @@ class CoreResults:
         ng = len(cm.energyBounds) - 1
         cells = list(cm.blockCells)
         flux = self.totals.mean[:, 0, 0]
-        kappa = self.totals.mean[:, 0, 1]
         mg = self.spectrum.mean[:, 0, 0].reshape(len(cells), ng)
-        for idx, b in enumerate(cells):
-            share = 1.0 / cm.copies.get(b, 1)
-            if not cm.cut:
-                share /= b.getSymmetryFactor()
+        for idx, (b, kappa) in enumerate(self.blockShares().items()):
+            share = self._share(b)
             volume = b.getVolume()
-            b.p.power = kappa[idx] * source * EV_TO_J * share
+            b.p.power = kappa * source * EV_TO_J
             b.p.pdens = b.p.power / volume
             b.p.mgFlux = toArmiOrder(mg[idx]) * source * share
             b.p.flux = flux[idx] * source * share / volume
@@ -127,7 +142,7 @@ class CoreResults:
         for b, powers in pinPower.items():
             if not powers:
                 continue
-            share = 1.0 / cm.copies.get(b, 1) / (1.0 if cm.cut else b.getSymmetryFactor())
+            share = self._share(b)
             height = b.getHeight()
             locations = b.getPinLocations() if hasattr(b, "getPinLocations") else []
             ordered = []

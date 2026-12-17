@@ -53,38 +53,47 @@ class OpenMCExecuter(gfi.GlobalFluxExecuter):
     def run(self):
         opts = self.options
         workdir = os.path.join(opts.openmc.runDir, opts.label or "openmc")
-        os.makedirs(workdir, exist_ok=True)
         coreModel = CoreModelBuilder(self.r.core, opts.openmc).build()
-        modelPath = os.path.join(workdir, "model.xml")
-        previous = _read(modelPath)
-        if coreModel.multigroup is not None:
-            coreModel.model.materials.cross_sections = os.path.abspath(
-                os.path.join(workdir, MGXS_FILE)
-            )
-        coreModel.model.export_to_model_xml(modelPath)
-        if coreModel.multigroup is not None:
-            # the data are part of the model: a changed library is a changed model
-            digestPath = os.path.join(workdir, MGXS_FILE + ".sha1")
-            previous = previous if _read(digestPath) == coreModel.multigroup.digest else None
-            coreModel.multigroup.export(os.path.join(workdir, MGXS_FILE))
-            with open(digestPath, "w") as f:
-                f.write(coreModel.multigroup.digest)
-        statepoint = None
-        if opts.openmc.reuseStatepoint and previous is not None and previous == _read(modelPath):
-            statepoint = runner.lastStatepoint(workdir)
-            if statepoint:
-                runLog.important(
-                    f"OpenMC: reusing {statepoint}, whose model is identical to this one"
-                )
-        if statepoint is None:
-            if opts.openmc.plotGeometry:
-                runner.run(opts.openmc, workdir, args=["-p"], logName="plot.out")
-            statepoint = runner.run(opts.openmc, workdir)
-        results = CoreResults(coreModel, statepoint)
-        mapper = OpenMCResultMapper(results, opts.power, r=self.r, cs=opts.cs)
+        mapper = OpenMCResultMapper(
+            solve(coreModel, opts.openmc, workdir), opts.power, r=self.r, cs=opts.cs
+        )
         if opts.applyResultsToReactor:
             mapper.apply(self.r)
         return mapper
+
+
+def solve(coreModel, options: OpenMCOptions, workdir) -> CoreResults:
+    """
+    Write a built core model to ``workdir``, run it and read its results.
+
+    With ``reuseStatepoint`` a model identical to the one already in ``workdir`` is not run
+    again: its last statepoint is read instead. Anything that solves an ARMI core with OpenMC
+    (this executer, a study comparing core states with another code) goes through here, so they
+    all write, run and reuse runs the same way.
+    """
+    os.makedirs(workdir, exist_ok=True)
+    modelPath = os.path.join(workdir, "model.xml")
+    previous = _read(modelPath)
+    if coreModel.multigroup is not None:
+        coreModel.model.materials.cross_sections = os.path.abspath(os.path.join(workdir, MGXS_FILE))
+    coreModel.model.export_to_model_xml(modelPath)
+    if coreModel.multigroup is not None:
+        # the data are part of the model: a changed library is a changed model
+        digestPath = os.path.join(workdir, MGXS_FILE + ".sha1")
+        previous = previous if _read(digestPath) == coreModel.multigroup.digest else None
+        coreModel.multigroup.export(os.path.join(workdir, MGXS_FILE))
+        with open(digestPath, "w") as f:
+            f.write(coreModel.multigroup.digest)
+    statepoint = None
+    if options.reuseStatepoint and previous is not None and previous == _read(modelPath):
+        statepoint = runner.lastStatepoint(workdir)
+        if statepoint:
+            runLog.important(f"OpenMC: reusing {statepoint}, whose model is identical to this one")
+    if statepoint is None:
+        if options.plotGeometry:
+            runner.run(options, workdir, args=["-p"], logName="plot.out")
+        statepoint = runner.run(options, workdir)
+    return CoreResults(coreModel, statepoint)
 
 
 def _read(path):
