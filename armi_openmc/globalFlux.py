@@ -76,7 +76,15 @@ def solve(coreModel, options: OpenMCOptions, workdir) -> CoreResults:
     previous = _read(modelPath)
     if coreModel.multigroup is not None:
         coreModel.model.materials.cross_sections = os.path.abspath(os.path.join(workdir, MGXS_FILE))
-    coreModel.model.export_to_model_xml(modelPath)
+    # Written beside the old one and compared before it replaces it: a model already there is
+    # never rewritten, so another process reading it for reuse never sees a file half written.
+    written = f"{modelPath}.{os.getpid()}"
+    coreModel.model.export_to_model_xml(written)
+    current = _read(written)
+    if current == previous:
+        os.remove(written)
+    else:
+        os.replace(written, modelPath)
     if coreModel.multigroup is not None:
         # the data are part of the model: a changed library is a changed model
         digestPath = os.path.join(workdir, MGXS_FILE + ".sha1")
@@ -85,7 +93,7 @@ def solve(coreModel, options: OpenMCOptions, workdir) -> CoreResults:
         with open(digestPath, "w") as f:
             f.write(coreModel.multigroup.digest)
     statepoint = None
-    if options.reuseStatepoint and previous is not None and previous == _read(modelPath):
+    if options.reuseStatepoint and previous is not None and previous == current:
         statepoint = runner.lastStatepoint(workdir)
         if statepoint:
             runLog.important(f"OpenMC: reusing {statepoint}, whose model is identical to this one")
