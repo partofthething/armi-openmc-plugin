@@ -90,3 +90,13 @@ def test_cartesianCoreInACylinder(c5g7, options):
     options.coreRadius = 10.0
     with pytest.raises(ValueError, match="cuts through"):
         CoreModelBuilder(c5g7.core, options).build()
+
+
+@needsData
+def test_aModelIsTheSameFileHoweverManyWereBuiltBeforeIt(c5g7, options, tmp_path):
+    """reuseStatepoint compares model files, so OpenMC's object numbers must not carry over."""
+    first, second = tmp_path / "first.xml", tmp_path / "second.xml"
+    CoreModelBuilder(c5g7.core, options).build().model.export_to_model_xml(first)
+    CoreModelBuilder(c5g7.core, options).build()
+    CoreModelBuilder(c5g7.core, options).build().model.export_to_model_xml(second)
+    assert first.read_text() == second.read_text()
