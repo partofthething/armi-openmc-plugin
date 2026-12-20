@@ -73,6 +73,10 @@ class CoreModelBuilder:
     """Builds a :py:class:`CoreModel` from an ARMI core."""
 
     def __init__(self, core, options: OpenMCOptions):
+        # OpenMC numbers every material, cell and universe from counters that run for the life
+        # of the process. Restarting them makes a model the same file however many were built
+        # before it, which is what reuseStatepoint compares.
+        openmc.reset_auto_ids()
         self.core = core
         self.options = options
         self.grid = core.spatialGrid
