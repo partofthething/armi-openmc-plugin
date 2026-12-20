@@ -8,6 +8,8 @@ from armi_openmc.options import OpenMCOptions
 
 def _model(text):
     def export(path):
+        # as OpenMC does: a path that does not end in .xml is a folder
+        assert str(path).endswith(".xml"), path
         with open(path, "w") as f:
             f.write(text)
 

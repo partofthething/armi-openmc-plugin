@@ -78,7 +78,8 @@ def solve(coreModel, options: OpenMCOptions, workdir) -> CoreResults:
         coreModel.model.materials.cross_sections = os.path.abspath(os.path.join(workdir, MGXS_FILE))
     # Written beside the old one and compared before it replaces it: a model already there is
     # never rewritten, so another process reading it for reuse never sees a file half written.
-    written = f"{modelPath}.{os.getpid()}"
+    # (OpenMC takes a path that does not end in .xml for a folder.)
+    written = os.path.join(workdir, f"model.{os.getpid()}.xml")
     coreModel.model.export_to_model_xml(written)
     current = _read(written)
     if current == previous:
