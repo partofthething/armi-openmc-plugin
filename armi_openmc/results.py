@@ -36,7 +36,9 @@ class CoreResults:
     def __init__(self, coreModel, statepointPath):
         self.coreModel = coreModel
         self.statepointPath = statepointPath
-        with openmc.StatePoint(statepointPath) as sp:
+        # Not linked to its summary: the tallies are read by name, and the summary's geometry
+        # of a whole core takes most of a minute to read.
+        with openmc.StatePoint(statepointPath, autolink=False) as sp:
             self.keff = sp.keff.nominal_value
             self.keffStd = sp.keff.std_dev
             self.totals = self._read(sp, "block totals")

@@ -43,3 +43,13 @@ def test_aChangedModelReplacesTheFileAndRuns(monkeypatch, tmp_path):
     assert statepoint == "new.h5" and runs == [str(tmp_path)]
     assert (tmp_path / "model.xml").read_text() == "<model changed='yes'/>"
     assert [p.name for p in tmp_path.iterdir()] == ["model.xml"]
+
+
+def test_askingWhetherARunIsReusableChangesNothing(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "lastStatepoint", lambda workdir: "old.h5")
+    assert globalFlux.reusableStatepoint(_model("<model/>"), str(tmp_path)) is None
+    (tmp_path / "model.xml").write_text("<model/>")
+    assert globalFlux.reusableStatepoint(_model("<model/>"), str(tmp_path)) == "old.h5"
+    assert globalFlux.reusableStatepoint(_model("<model changed='yes'/>"), str(tmp_path)) is None
+    assert (tmp_path / "model.xml").read_text() == "<model/>"
+    assert [p.name for p in tmp_path.iterdir()] == ["model.xml"]
