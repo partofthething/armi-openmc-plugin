@@ -6,6 +6,12 @@ universes; each assembly universe stacks its block universes between the block e
 holds. Each assembly gets its own universes and materials, so every ARMI block can be tallied on
 its own and later changed on its own.
 
+A block can be modeled in axial parts (``axialParts``): its one cell is then filled with a stack
+of the universes of the block in each part's state, split by z-planes. A control rod whose tip
+stops part way up a block is the case in mind, with the absorber above the tip and the empty
+guide tube below it, in place of the absorber smeared over the whole block. The block is still one
+cell, so it is tallied as before.
+
 Symmetry
 --------
 * A full core is modeled as is.
@@ -17,6 +23,8 @@ Symmetry
 """
 
 import math
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -69,10 +77,31 @@ class CoreModel:
     multigroup: object = None
 
 
-class CoreModelBuilder:
-    """Builds a :py:class:`CoreModel` from an ARMI core."""
+#: The axial parts a block is modeled in, from the bottom up: each part's top elevation and a
+#: context manager that puts the block in that part's state while it is built.
+AxialParts = Sequence[tuple[float, AbstractContextManager]]
 
-    def __init__(self, core, options: OpenMCOptions):
+
+class CoreModelBuilder:
+    """
+    Builds a :py:class:`CoreModel` from an ARMI core.
+
+    Parameters
+    ----------
+    core : Core
+    options : OpenMCOptions
+    axialParts : callable, optional
+        ``axialParts(block)`` gives the :py:data:`AxialParts` a block is modeled in, or None (or
+        nothing) to model it whole. The last part's top is the block's top. Without it every
+        block is modeled whole.
+    """
+
+    def __init__(
+        self,
+        core,
+        options: OpenMCOptions,
+        axialParts: Callable[[object], AxialParts | None] | None = None,
+    ):
         # OpenMC numbers every material, cell and universe from counters that run for the life
         # of the process. Restarting them makes a model the same file however many were built
         # before it, which is what reuseStatepoint compares.
@@ -95,6 +124,7 @@ class CoreModelBuilder:
             blockModels.hexOrientationOf(self.grid) if self.isHex else "x",
             options=options,
         )
+        self.axialParts = axialParts
         self._zPlanes = {}
         self._void = openmc.Universe(name="void", cells=[openmc.Cell(name="void")])
 
@@ -196,7 +226,7 @@ class CoreModelBuilder:
         for b in a:
             if sliceZ is not None and not (b.p.zbottom <= sliceZ < b.p.ztop):
                 continue
-            model = self.blocks.build(b, self._heterogeneous(b), zOrigin=b.p.zbottom)
+            model = self._blockModel(b, sliceZ)
             result.blockModels[b] = model
             if sliceZ is not None:
                 region = None
@@ -215,6 +245,44 @@ class CoreModelBuilder:
         if not cells:
             return self._void
         return openmc.Universe(name=a.getName(), cells=cells)
+
+    def _blockModel(self, b, sliceZ=None):
+        """
+        The model of block ``b``: built whole, or as a stack of its axial parts split by
+        z-planes. A slice through a block in parts takes the part the slice crosses.
+        """
+        heterogeneous = self._heterogeneous(b)
+        parts = self.axialParts(b) if self.axialParts is not None else None
+        if not parts:
+            return self.blocks.build(b, heterogeneous, zOrigin=b.p.zbottom)
+        tops = [float(top) for top, _state in parts]
+        rising = all(lo < hi for lo, hi in zip([b.p.zbottom] + tops[:-1], tops, strict=True))
+        if not rising or not math.isclose(tops[-1], b.p.ztop, rel_tol=0.0, abs_tol=10.0**-ROUND):
+            raise ValueError(
+                f"The axial parts of {b} must rise from its bottom at {b.p.zbottom} cm to its top "
+                f"at {b.p.ztop} cm, not end at {tops}."
+            )
+        if sliceZ is not None:
+            k = next((k for k, top in enumerate(tops[:-1]) if sliceZ < top), len(tops) - 1)
+            with parts[k][1]:
+                return self.blocks.build(b, heterogeneous, zOrigin=b.p.zbottom)
+        cells, fissionable, anyHeterogeneous = [], [], False
+        for k, (top, state) in enumerate(parts):
+            with state:
+                part = self.blocks.build(b, heterogeneous, zOrigin=b.p.zbottom)
+            # The block's own cell bounds the stack, so only the planes between parts are new.
+            region = -self._zPlane(top) if k < len(parts) - 1 else None
+            if k > 0:
+                above = +self._zPlane(tops[k - 1])
+                region = above & region if region is not None else above
+            cells.append(
+                openmc.Cell(name=f"{b.getName()} part {k + 1}", fill=part.universe, region=region)
+            )
+            fissionable += part.fissionableCells
+            anyHeterogeneous |= part.heterogeneous
+        universe = openmc.Universe(name=f"{b.getName()} parts", cells=cells)
+        # Pin powers need one pin lattice per block, which a block in parts does not have.
+        return blockModels.BlockModel(b, universe, anyHeterogeneous, fissionable)
 
     # ----------------------------------------------------------------------------------------
     def _coreLattice(self, positions, universes):
